@@ -1,0 +1,182 @@
+#include "config/Config.h"
+
+#include <fstream>
+#include <stdexcept>
+
+#include <nlohmann/json.hpp>
+
+namespace {
+
+void requirePort(int port, const char* field)
+{
+    constexpr int kMinimumPort = 1;
+    constexpr int kMaximumPort = 65535;
+    if (port < kMinimumPort || port > kMaximumPort) {
+        throw std::runtime_error(std::string(field) + " must be between 1 and 65535");
+    }
+}
+
+void requirePositive(int value, const char* field)
+{
+    if (value <= 0) {
+        throw std::runtime_error(std::string(field) + " must be greater than zero");
+    }
+}
+
+} // namespace
+
+bool Config::load(const std::string& path)
+{
+    try {
+        std::ifstream input(path);
+        if (!input.is_open()) {
+            lastError_ = "cannot open configuration file: " + path;
+            return false;
+        }
+
+        nlohmann::json document;
+        input >> document;
+
+        const auto& gateway = document.at("gateway");
+        const auto& sensor = document.at("sensor");
+        const auto& database = document.at("database");
+        const auto& http = document.at("http");
+        const auto& tcp = document.at("tcp");
+
+        const std::string gatewayName = gateway.at("name").get<std::string>();
+        const std::string gatewayDeviceId = gateway.at("device_id").get<std::string>();
+        const int sensorInterval = sensor.at("interval").get<int>();
+        const std::string databasePath = database.at("path").get<std::string>();
+        const std::string httpHost = http.at("host").get<std::string>();
+        const int httpPort = http.at("port").get<int>();
+        const std::string tcpServer = tcp.at("server").get<std::string>();
+        const int tcpPort = tcp.at("port").get<int>();
+
+        requirePositive(sensorInterval, "sensor.interval");
+        requirePort(httpPort, "http.port");
+        requirePort(tcpPort, "tcp.port");
+
+        if (gatewayName.empty() || gatewayDeviceId.empty() || databasePath.empty()
+            || httpHost.empty() || tcpServer.empty()) {
+            throw std::runtime_error("required string configuration values must not be empty");
+        }
+
+        std::string logPath = logPath_;
+        std::string logLevel = logLevel_;
+        if (document.contains("logging")) {
+            const auto& logging = document.at("logging");
+            logPath = logging.value("path", logPath);
+            logLevel = logging.value("level", logLevel);
+            if (logPath.empty()) {
+                throw std::runtime_error("logging.path must not be empty");
+            }
+        }
+
+        bool serialEnabled = serialEnabled_;
+        std::string serialDevice = serialDevice_;
+        int serialBaudrate = serialBaudrate_;
+        if (document.contains("serial")) {
+            const auto& serial = document.at("serial");
+            serialEnabled = serial.value("enabled", serialEnabled);
+            serialDevice = serial.value("device", serialDevice);
+            serialBaudrate = serial.value("baudrate", serialBaudrate);
+            requirePositive(serialBaudrate, "serial.baudrate");
+            if (serialDevice.empty()) {
+                throw std::runtime_error("serial.device must not be empty");
+            }
+        }
+
+        gatewayName_ = gatewayName;
+        gatewayDeviceId_ = gatewayDeviceId;
+        sensorInterval_ = sensorInterval;
+        databasePath_ = databasePath;
+        logPath_ = logPath;
+        logLevel_ = logLevel;
+        httpHost_ = httpHost;
+        httpPort_ = httpPort;
+        tcpServer_ = tcpServer;
+        tcpPort_ = tcpPort;
+        serialEnabled_ = serialEnabled;
+        serialDevice_ = serialDevice;
+        serialBaudrate_ = serialBaudrate;
+        lastError_.clear();
+        return true;
+    } catch (const nlohmann::json::exception& error) {
+        lastError_ = std::string("invalid JSON configuration: ") + error.what();
+    } catch (const std::exception& error) {
+        lastError_ = error.what();
+    }
+
+    return false;
+}
+
+const std::string& Config::gatewayName() const noexcept
+{
+    return gatewayName_;
+}
+
+const std::string& Config::gatewayDeviceId() const noexcept
+{
+    return gatewayDeviceId_;
+}
+
+int Config::sensorInterval() const noexcept
+{
+    return sensorInterval_;
+}
+
+const std::string& Config::databasePath() const noexcept
+{
+    return databasePath_;
+}
+
+const std::string& Config::logPath() const noexcept
+{
+    return logPath_;
+}
+
+const std::string& Config::logLevel() const noexcept
+{
+    return logLevel_;
+}
+
+const std::string& Config::httpHost() const noexcept
+{
+    return httpHost_;
+}
+
+int Config::httpPort() const noexcept
+{
+    return httpPort_;
+}
+
+const std::string& Config::tcpServer() const noexcept
+{
+    return tcpServer_;
+}
+
+int Config::tcpPort() const noexcept
+{
+    return tcpPort_;
+}
+
+bool Config::serialEnabled() const noexcept
+{
+    return serialEnabled_;
+}
+
+const std::string& Config::serialDevice() const noexcept
+{
+    return serialDevice_;
+}
+
+int Config::serialBaudrate() const noexcept
+{
+    return serialBaudrate_;
+}
+
+const std::string& Config::lastError() const noexcept
+{
+    return lastError_;
+}
+

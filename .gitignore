@@ -1,0 +1,8 @@
+/build/
+/build-linux/
+/data/*.db
+/data/*.db-shm
+/data/*.db-wal
+/logs/*.log
+.clangd
+.vscode

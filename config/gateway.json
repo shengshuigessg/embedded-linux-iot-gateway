@@ -1,0 +1,30 @@
+{
+    "gateway": {
+        "name": "linux-gateway",
+        "device_id": "gateway_001"
+    },
+    "sensor": {
+        "interval": 2
+    },
+    "database": {
+        "path": "data/gateway.db"
+    },
+    "logging": {
+        "path": "logs/gateway.log",
+        "level": "INFO"
+    },
+    "http": {
+        "host": "0.0.0.0",
+        "port": 8080
+    },
+    "tcp": {
+        "server": "127.0.0.1",
+        "port": 9000
+    },
+    "serial": {
+        "enabled": false,
+        "device": "/dev/ttyUSB0",
+        "baudrate": 115200
+    }
+}
+
