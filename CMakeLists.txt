@@ -55,4 +55,15 @@ if(BUILD_TESTING)
     add_test(NAME config_load COMMAND test_config)
     add_test(NAME gateway_help COMMAND iot_gateway --help)
     set_tests_properties(gateway_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage:")
+
+    add_executable(test_protocol
+    tests/test_protocol.cpp
+    src/protocol/LineFramer.cpp
+    src/protocol/RecordParser.cpp
+    )
+    target_include_directories(test_protocol PRIVATE include)
+    target_link_libraries(test_protocol PRIVATE nlohmann_json::nlohmann_json)
+
+    add_test(NAME protocol_tests COMMAND test_protocol)
+    
 endif()

@@ -6,3 +6,4 @@
 /logs/*.log
 .clangd
 .vscode
+/experiments/
