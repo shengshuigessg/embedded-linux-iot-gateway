@@ -106,6 +106,18 @@ bool Config::load(const std::string& path)
             }
         }
 
+        int storageQueueCapacity = defaults.storageQueueCapacity_;
+        if (document.contains("storage")) {
+            const auto& storage = document.at("storage");
+            if (!storage.is_object()) throw std::runtime_error("storage must be an object");
+            if (storage.contains("queue_capacity")) {
+                storageQueueCapacity = requireInteger(storage.at("queue_capacity"), "storage.queue_capacity");
+                if (storageQueueCapacity < 1 || storageQueueCapacity > 65536) {
+                    throw std::runtime_error("storage.queue_capacity must be between 1 and 65536");
+                }
+            }
+        }
+
         gatewayName_ = gatewayName;
         gatewayDeviceId_ = gatewayDeviceId;
         sensorInterval_ = sensorInterval;
@@ -119,6 +131,7 @@ bool Config::load(const std::string& path)
         serialEnabled_ = serialEnabled;
         serialDevice_ = serialDevice;
         serialBaudrate_ = serialBaudrate;
+        storageQueueCapacity_ = storageQueueCapacity;
         lastError_.clear();
         return true;
     } catch (const nlohmann::json::exception& error) {

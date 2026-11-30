@@ -19,6 +19,7 @@ public:
     bool serialEnabled() const noexcept;
     const std::string& serialDevice() const noexcept;
     int serialBaudrate() const noexcept;
+    int storageQueueCapacity() const noexcept { return storageQueueCapacity_; }
     const std::string& lastError() const noexcept;
 
 private:
@@ -35,6 +36,7 @@ private:
     bool serialEnabled_ {false};
     std::string serialDevice_ {"/dev/ttyUSB0"};
     int serialBaudrate_ {115200};
+    int storageQueueCapacity_ {256};
     std::string lastError_;
 };
 

@@ -1,6 +1,6 @@
 # Embedded Linux IoT Gateway
 
-一个使用 C++17 开发的 Linux 网关学习项目。目前可以从串口或 PTY 接收温度记录，按行分帧、校验 JSON 并输出有效记录。程序启动时会打开 SQLite 并创建表，当前采样输出仍在终端。
+一个使用 C++17 开发的 Linux 网关学习项目。网关从串口或 PTY 接收温度记录，按行分帧和校验，由单独线程写入 SQLite。串口断开后可以退避重连，退出时会报告入队、拒绝、提交和失败计数。
 
 ## 构建与测试
 
@@ -24,6 +24,8 @@ Python 仅用于集成测试，使用标准库。只构建应用和发送工具�
 | `gateway_cli` | 波特率参数整串解析与 JSON 整数范围 |
 | `gateway_pty` | PTY 参数、拆分写入、多帧、错误输入、断开及半帧丢弃 |
 | `gateway_shutdown` | 空闲串口上的 SIGINT／SIGTERM，以及禁用串口时的退出 |
+| `gateway_storage` | 采样入库、队列满、数据库锁、启动失败和带积压退出 |
+| `gateway_reconnect` | 重连、连接间半帧隔离、fd 数量和退避期间退出 |
 
 单独运行串口和退出测试：
 
@@ -59,10 +61,10 @@ ctest --test-dir build-sanitized --output-on-failure
 ./build-linux/pty_sender --scenario mixed --wait-ms 10000
 
 # 终端 B：使用终端 A 打印的实际路径
-./build-linux/iot_gateway --serial /dev/pts/5 --baud 115200
+./build-linux/iot_gateway --serial /dev/pts/5 --baud 115200 --exit-on-disconnect
 ```
 
-网关打印 `record: source=... seq=... temperature_c=...`。发送工具退出后，网关检测到 PTY 挂断并退出。`pty_sender --help` 可以查看演示场景。
+网关打印 `record: source=... seq=... temperature_c=...`，表示该帧通过协议校验。真正落库以退出摘要的 `committed` 和 `sensor_samples` 查询为准。发送工具退出后，这次演示会结束网关运行。平时省略 `--exit-on-disconnect`，网关会持续尝试重新打开相同设备路径，直到收到停止信号。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -70,12 +72,14 @@ ctest --test-dir build-sanitized --output-on-failure
 | `--serial <path>` | 启用串口并覆盖设备路径 |
 | `--baud <rate>` | 覆盖波特率，设备适配层支持 `9600`、`19200`、`38400`、`57600`、`115200`、`230400` |
 | `--disable-serial` | 禁用串口，优先于 `--serial` |
+| `--exit-on-disconnect` | 挂断时退出，适用于一次性 PTY 演示 |
 
-默认配置的运行数据位于 `data/gateway.db`，日志位于 `logs/gateway.log`。`http`、`tcp` 和 `sensor.interval` 是后续扩展的配置项，当前没有对应运行服务。
+默认配置的运行数据位于 `data/gateway.db`，日志位于 `logs/gateway.log`。`storage.queue_capacity` 默认 256，队列满时拒绝新记录。`http`、`tcp` 和 `sensor.interval` 是后续扩展的配置项。
 
 ## 项目资料
 
 - [软件进度与下一阶段验收](docs/software-status.md)
+- [阶段二线程所有权、数据表与故障验收](docs/reliable-storage.md)
 - [温度记录协议 v1](docs/protocol.md)
 - [串口输入链路与 PTY 验证边界](docs/serial-input.md)
 

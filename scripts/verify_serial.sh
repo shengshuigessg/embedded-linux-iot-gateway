@@ -12,3 +12,4 @@ fi
 
 python3 "$root/tests/test_gateway.py" pty "$gateway" "$root/config/gateway.json"
 python3 "$root/tests/test_gateway.py" shutdown "$gateway" "$root/config/gateway.json"
+python3 "$root/tests/test_gateway.py" reconnect "$gateway" "$root/config/gateway.json"

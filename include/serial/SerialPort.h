@@ -15,6 +15,7 @@
 class SerialPort {
 public:
     SerialPort() = default;
+    static bool supportsBaudRate(int baudRate) noexcept;
 
     // 以 O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC 打开设备：
     //   - O_NOCTTY：不要把串口设成进程的"控制终端"——

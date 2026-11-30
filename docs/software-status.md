@@ -5,7 +5,7 @@
 ## 当前可运行链路
 
 ```text
-PTY 主端 → 从端 → termios / poll → LineFramer → RecordParser → 终端记录
+PTY 主端 → 从端 → termios / poll → LineFramer → RecordParser → 有界队列 → SQLite 写线程
                          ↑
                 signalfd 接收停止信号
 
@@ -19,13 +19,14 @@ PTY 主端 → 从端 → termios / poll → LineFramer → RecordParser → 终
 | 03 协议解析 | 已实现 | v1 JSON 行协议、LF／CRLF、512 字节上限、字段校验、坏帧跳过与超长帧恢复 |
 | 04 串口输入 | 已实现 PTY 路径 | 非阻塞 raw 8N1、事件等待、挂断退出、SIGINT／SIGTERM 退出；实物 UART 参数与拔插行为待验证 |
 | 05 工程验证 | 本地验收入口已具备 | CTest、PTY 自动测试、串口验证脚本、Sanitizer 构建选项和 GitHub Actions 配置；远程运行证据需在推送后记录 |
-| 阶段二 可靠采集与存储 | 尚未实现 | 接收的记录仍输出到标准输出；采样入库、队列、写线程、重连、积压与故障统计待开发 |
+| 阶段二 可靠采集与存储 | 本地软件闭环已实现 | 采样入库、有界队列、单写线程、退避重连、限时排空及故障计数已接入；磁盘和日志大小在退出时报告 |
 | 阶段三至五 | 尚未完成 | ARM、真实传感器、HTTP、故障与性能报告、systemd 部署和 Release 按原计划验收 |
 
 ## 本地测试覆盖
 
 - 2026-11-30 在 Debian 13 / WSL2 用 GCC 14.2 从空目录构建，普通 Debug 构建与 ASan／UBSan 构建的 CTest 均为 **6/6 通过**。独立串口验证脚本的 PTY 和退出用例也通过。
-- CTest 检查配置缺失、帮助输出、协议边界、CLI 及配置数值、PTY 输入、信号退出，共 6 个测试入口。
+- 阶段二 CTest 共 8 项，新增 `gateway_storage` 和 `gateway_reconnect`。分别验证慢存储与锁失败、断开后换设备、半帧隔离和重连等待时退出。
+- 阶段二在同一环境中完成 Debug 和 ASan／UBSan 两组构建，CTest 均为 8/8。存储、重连用例分别连续通过四轮。TSan 编译成功，但运行时在应用启动前报 `unexpected memory mapping`，此次没有得到数据竞争检测结果。
 - PTY 测试等待网关报告就绪，再发送拆分写入、多帧、坏 JSON、超长内容和未结束的帧。测试核对输出记录、挂断日志与退出码。
 - 信号测试覆盖串口空闲时的 SIGINT 与 SIGTERM，以及禁用串口时的 SIGTERM。
 - `bash scripts/verify_serial.sh` 单独运行 PTY 和信号用例，失败返回非零。
@@ -33,7 +34,6 @@ PTY 主端 → 从端 → termios / poll → LineFramer → RecordParser → 终
 
 ## 下一阶段的最小验收
 
-1. 把合法 `Record` 交给应用层处理，让一个采样可从 PTY 完整写进 SQLite。明确采样字段与当前表结构的映射。
-2. 增加有界队列和单写线程，对队列满、SQL 写失败、空队列退出与有积压退出分别写验收用例。
-3. 增加串口重连状态和等待策略，验证等待期间可退出，且不同连接间的半帧不会拼接。
-4. 更新数据流与所有权说明，记录一次真实故障或可复现的故障实验，再进入 HTTP 与真实设备接入。
+1. 进入阶段三后，先基于存储快照实现只读健康状态和已提交最新值查询。
+2. 有实际硬件时验证真实 UART、I²C／IIO 接入和 ARM 运行，记录平台、配置与行为差异。
+3. 故障验收、线程所有权和数据表定义见[阶段二说明](reliable-storage.md)。

@@ -44,6 +44,12 @@ bool baudToSpeed(int baudRate, speed_t& speed)
 
 } // namespace
 
+bool SerialPort::supportsBaudRate(int baudRate) noexcept
+{
+    speed_t speed{};
+    return baudToSpeed(baudRate, speed);
+}
+
 bool SerialPort::open(const std::string& devicePath, std::string& error)
 {
     fd_.reset(::open(devicePath.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC));

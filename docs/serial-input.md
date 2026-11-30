@@ -80,7 +80,7 @@ stdout：record: source=... seq=... temperature_c=...
 2. 读取返回 0 或错误时结束排空；
 3. 跳出循环 -> LineFramer 析构，**半帧被丢弃**（下一条连接是新字节流，拼接旧半帧会制造幽灵数据）；
 4. SerialPort 析构 -> UniqueFd 关闭 fd；
-5. 绝不原地继续 poll——那会变成 100% CPU 的忙循环。自动重连在阶段二实现。
+5. 默认关闭旧 fd、清空分帧器，再按 100 毫秒至 2 秒的指数退避重试。等待期间仍处理停止信号和存储故障。一次性演示可使用 `--exit-on-disconnect`。
 
 ## 7. 退出：为什么用 signalfd
 

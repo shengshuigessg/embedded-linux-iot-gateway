@@ -9,6 +9,9 @@
     "database": {
         "path": "data/gateway.db"
     },
+    "storage": {
+        "queue_capacity": 256
+    },
     "logging": {
         "path": "logs/gateway.log",
         "level": "INFO"

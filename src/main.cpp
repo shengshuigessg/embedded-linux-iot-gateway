@@ -1,11 +1,13 @@
 #include "app/SerialInputLoop.h"
 #include "config/Config.h"
-#include "database/Database.h"
+#include "database/StorageWriter.h"
+#include "protocol/Record.h"
 #include "utils/Logger.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -14,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <sys/signalfd.h>
+#include <utility>
 
 #include "utils/UniqueFd.h"
 
@@ -23,6 +26,7 @@ struct CommandLineOptions {
     std::string configPath {"config/gateway.json"};
     bool configPathWasExplicit {false};
     bool disableSerial {false};
+    bool exitOnDisconnect {false};
     bool showHelp {false};
     std::string serialDeviceOverride;   // --serial <path>：演示时指向 PTY 从端
     int baudRateOverride {0};           // --baud <n>：0 表示用配置文件的值
@@ -57,6 +61,7 @@ void printUsage(const char* programName)
         << "  --serial <path>    Serial device override (e.g. /dev/pts/5)\n"
         << "  --baud <rate>      Baud rate override (default: from config)\n"
         << "  --disable-serial   Disable serial support\n"
+        << "  --exit-on-disconnect  Exit when the serial device disconnects\n"
         << "  --help             Show this help message\n";
 }
 
@@ -68,6 +73,8 @@ bool parseCommandLine(int argc, char* argv[], CommandLineOptions& options, std::
             options.showHelp = true;
         } else if (argument == "--disable-serial") {
             options.disableSerial = true;
+        } else if (argument == "--exit-on-disconnect") {
+            options.exitOnDisconnect = true;
         } else if (argument == "--serial") {
             if (index + 1 >= argc) {
                 error = "--serial requires a device path";
@@ -133,6 +140,13 @@ std::string resolveRuntimePath(
     return (path.is_absolute() ? path : projectRoot / path).lexically_normal().string();
 }
 
+std::string bytesOnDisk(const std::string& path)
+{
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    return error ? "unavailable" : std::to_string(size);
+}
+
 Logger::Level parseLogLevel(std::string level)
 {
     std::transform(level.begin(), level.end(), level.begin(), [](unsigned char character) {
@@ -190,10 +204,10 @@ int main(int argc, char* argv[])
     Logger::info("gateway starting");
     Logger::info("configuration loaded: " + std::filesystem::absolute(configPath).string());
 
-    Database database;
+    StorageWriter storage(static_cast<std::size_t>(config.storageQueueCapacity()));
     const std::string databasePath = resolveRuntimePath(projectRoot, config.databasePath());
-    if (!database.open(databasePath)) {
-        Logger::error("database open failed: " + database.lastError());
+    if (!storage.start(databasePath)) {
+        Logger::error(storage.summary().error);
         Logger::shutdown();
         return 1;
     }
@@ -215,11 +229,29 @@ int main(int argc, char* argv[])
         Logger::info("gateway running; press Ctrl+C to stop");
     }
     const int exitCode = runSerialInputLoop(serialEnabled ? serialDevice : std::string{},
-                                           serialBaudRate, signalFd.get());
+        serialBaudRate, signalFd.get(), storage.failureFd(), !options.exitOnDisconnect, [&](Record record) {
+            const auto unixMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            return storage.submit({std::move(record), unixMs});
+        });
 
-    database.close();
+    storage.stop();
+    const auto summary = storage.summary();
+    if (!summary.error.empty()) Logger::error(summary.error);
+    Logger::info("storage summary: accepted=" + std::to_string(summary.accepted)
+                 + " rejected=" + std::to_string(summary.rejected)
+                 + " committed=" + std::to_string(summary.committed)
+                 + " failed=" + std::to_string(summary.failed)
+                 + " abandoned=" + std::to_string(summary.abandoned)
+                 + " peak=" + std::to_string(summary.peak));
+    if (summary.latest) {
+        Logger::info("latest committed sample: source=" + summary.latest->record.sourceId
+                     + " seq=" + std::to_string(summary.latest->record.seq));
+    }
     Logger::info("database closed");
+    Logger::info("runtime file sizes: database_bytes=" + bytesOnDisk(databasePath)
+                 + " log_bytes=" + bytesOnDisk(logPath));
     Logger::info("gateway stopped");
     Logger::shutdown();
-    return exitCode;
+    return !summary.error.empty() || summary.abandoned != 0 ? 1 : exitCode;
 }
