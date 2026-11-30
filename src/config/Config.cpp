@@ -1,8 +1,10 @@
 #include "config/Config.h"
+#include "protocol/Record.h"
 
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -66,11 +68,20 @@ bool Config::load(const std::string& path)
         const std::string databasePath = database.at("path").get<std::string>();
         const std::string httpHost = http.at("host").get<std::string>();
         const int httpPort = requireInteger(http.at("port"), "http.port");
+        const bool httpEnabled = http.value("enabled", false);
+        const int httpStaleAfterMs = http.contains("stale_after_ms")
+            ? requireInteger(http.at("stale_after_ms"), "http.stale_after_ms") : Config{}.httpStaleAfterMs_;
         const std::string tcpServer = tcp.at("server").get<std::string>();
         const int tcpPort = requireInteger(tcp.at("port"), "tcp.port");
 
         requirePositive(sensorInterval, "sensor.interval");
-        requirePort(httpPort, "http.port");
+        if (httpPort < 0 || httpPort > 65535) {
+            throw std::runtime_error("http.port must be between 0 and 65535");
+        }
+        if (httpEnabled && httpHost != "127.0.0.1") {
+            throw std::runtime_error("enabled HTTP must bind to 127.0.0.1");
+        }
+        requirePositive(httpStaleAfterMs, "http.stale_after_ms");
         requirePort(tcpPort, "tcp.port");
 
         if (gatewayName.empty() || gatewayDeviceId.empty() || databasePath.empty()
@@ -118,6 +129,27 @@ bool Config::load(const std::string& path)
             }
         }
 
+        IioConfig iio;
+        if (document.contains("iio")) {
+            const auto& settings = document.at("iio");
+            iio.enabled = settings.value("enabled", iio.enabled);
+            iio.root = settings.value("root", iio.root);
+            iio.deviceName = settings.value("device_name", iio.deviceName);
+            iio.sourceId = settings.value("source_id", iio.sourceId);
+            if (settings.contains("interval_ms")) {
+                iio.intervalMs = requireInteger(settings.at("interval_ms"), "iio.interval_ms");
+            }
+            if (iio.root.empty() || (iio.enabled && iio.deviceName.empty())) {
+                throw std::runtime_error("iio.root and enabled iio.device_name must not be empty");
+            }
+            if (!validSourceId(iio.sourceId)) {
+                throw std::runtime_error("iio.source_id must match [A-Za-z0-9_-] and be 1 to 32 characters");
+            }
+            if (iio.intervalMs < 50 || iio.intervalMs > 3600000) {
+                throw std::runtime_error("iio.interval_ms must be between 50 and 3600000");
+            }
+        }
+
         gatewayName_ = gatewayName;
         gatewayDeviceId_ = gatewayDeviceId;
         sensorInterval_ = sensorInterval;
@@ -126,12 +158,15 @@ bool Config::load(const std::string& path)
         logLevel_ = logLevel;
         httpHost_ = httpHost;
         httpPort_ = httpPort;
+        httpEnabled_ = httpEnabled;
+        httpStaleAfterMs_ = httpStaleAfterMs;
         tcpServer_ = tcpServer;
         tcpPort_ = tcpPort;
         serialEnabled_ = serialEnabled;
         serialDevice_ = serialDevice;
         serialBaudrate_ = serialBaudrate;
         storageQueueCapacity_ = storageQueueCapacity;
+        iio_ = std::move(iio);
         lastError_.clear();
         return true;
     } catch (const nlohmann::json::exception& error) {

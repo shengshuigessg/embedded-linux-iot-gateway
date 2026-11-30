@@ -1,6 +1,6 @@
 # Embedded Linux IoT Gateway
 
-一个使用 C++17 开发的 Linux 网关学习项目。网关从串口或 PTY 接收温度记录，按行分帧和校验，由单独线程写入 SQLite。串口断开后可以退避重连，退出时会报告入队、拒绝、提交和失败计数。
+一个使用 C++17 开发的 Linux 网关学习项目。网关从串口、PTY 或 Linux IIO 获取温度记录，由单独线程写入 SQLite。可启用回环 HTTP 服务查询健康状态和最新已提交采样。串口支持退避重连。
 
 ## 构建与测试
 
@@ -26,6 +26,8 @@ Python 仅用于集成测试，使用标准库。只构建应用和发送工具�
 | `gateway_shutdown` | 空闲串口上的 SIGINT／SIGTERM，以及禁用串口时的退出 |
 | `gateway_storage` | 采样入库、队列满、数据库锁、启动失败和带积压退出 |
 | `gateway_reconnect` | 重连、连接间半帧隔离、fd 数量和退避期间退出 |
+| `gateway_http` | 本地 HTTP、最新提交边界、空库、过期、重启、请求边界和退出 |
+| `gateway_iio` | 模拟 sysfs 的温度换算、错误、恢复、并行串口和退出 |
 
 单独运行串口和退出测试：
 
@@ -74,12 +76,14 @@ ctest --test-dir build-sanitized --output-on-failure
 | `--disable-serial` | 禁用串口，优先于 `--serial` |
 | `--exit-on-disconnect` | 挂断时退出，适用于一次性 PTY 演示 |
 
-默认配置的运行数据位于 `data/gateway.db`，日志位于 `logs/gateway.log`。`storage.queue_capacity` 默认 256，队列满时拒绝新记录。`http`、`tcp` 和 `sensor.interval` 是后续扩展的配置项。
+默认配置的运行数据位于 `data/gateway.db`，日志位于 `logs/gateway.log`。`storage.queue_capacity` 默认 256，队列满时拒绝新记录。将 `http.enabled` 设置为 `true` 可启用本地查询，将 `iio.enabled` 设置为 `true` 可启用已配置的 IIO 设备。`tcp` 和旧的 `sensor.interval` 为保留配置。
 
 ## 项目资料
 
 - [软件进度与下一阶段验收](docs/software-status.md)
 - [阶段二线程所有权、数据表与故障验收](docs/reliable-storage.md)
+- [只读 HTTP 接口说明](docs/http-api.md)
+- [IIO 温度采集与板端验证](docs/iio-temperature.md)
 - [温度记录协议 v1](docs/protocol.md)
 - [串口输入链路与 PTY 验证边界](docs/serial-input.md)
 

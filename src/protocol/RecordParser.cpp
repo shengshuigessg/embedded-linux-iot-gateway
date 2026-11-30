@@ -1,33 +1,9 @@
 #include "protocol/RecordParser.h"
 
-#include <cmath>
 #include <limits>
 #include <string>
 
 #include <nlohmann/json.hpp>
-
-namespace {
-
-// source_id 的规则来自协议：长度 1-32，字符集 [A-Za-z0-9_-]
-bool isValidSourceId(const std::string& value)
-{
-    if (value.empty() || value.size() > 32) {
-        return false;
-    }
-    for (const char ch : value) {
-        const bool allowed =
-            (ch >= 'a' && ch <= 'z') ||
-            (ch >= 'A' && ch <= 'Z') ||
-            (ch >= '0' && ch <= '9') ||
-            ch == '_' || ch == '-';
-        if (!allowed) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
 
 bool RecordParser::parse(const std::string& line, Record& record, std::string& error) const
 {
@@ -69,7 +45,7 @@ bool RecordParser::parse(const std::string& line, Record& record, std::string& e
         return false;
     }
     const std::string sourceId = sourceValue.get<std::string>();
-    if (!isValidSourceId(sourceId)) {
+    if (!validSourceId(sourceId)) {
         error = "invalid source_id (expected 1-32 chars of [A-Za-z0-9_-])";
         return false;
     }
@@ -112,7 +88,7 @@ bool RecordParser::parse(const std::string& line, Record& record, std::string& e
         return false;
     }
     const double temperature = temperatureValue.get<double>();
-    if (!std::isfinite(temperature) || temperature < -40.0 || temperature > 125.0) {
+    if (!validTemperature(temperature)) {
         error = "temperature_c out of range [-40.0, 125.0]";
         return false;
     }

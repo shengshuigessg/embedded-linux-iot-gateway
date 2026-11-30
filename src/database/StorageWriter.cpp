@@ -73,7 +73,10 @@ void StorageWriter::stop()
 StorageWriter::Summary StorageWriter::summary() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return summary_;
+    auto snapshot = summary_;
+    snapshot.depth = queue_.size();
+    snapshot.capacity = capacity_;
+    return snapshot;
 }
 
 void StorageWriter::fail(std::string message)
@@ -99,8 +102,14 @@ void StorageWriter::run(const std::string& path)
         fail("database open failed: " + database.lastError());
         return;
     }
+    std::optional<Sample> persisted;
+    if (!database.loadLatest(persisted)) {
+        fail("latest sample initialization failed: " + database.lastError());
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        summary_.latest = std::move(persisted);
         initialized_ = true;
     }
     changed_.notify_all();

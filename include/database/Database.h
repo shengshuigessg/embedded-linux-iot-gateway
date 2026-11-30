@@ -2,11 +2,13 @@
 
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
+
+#include "protocol/Record.h"
 
 struct sqlite3;
 struct sqlite3_stmt;
-struct Record;
 
 class Database {
 public:
@@ -20,6 +22,7 @@ public:
 
     bool open(const std::string& path);
     bool store(const Record& record, std::int64_t receivedAtMs);
+    bool loadLatest(std::optional<ReceivedSample>& sample);
     void close() noexcept;
     bool isOpen() const noexcept;
     std::string lastError() const;

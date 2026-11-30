@@ -1,7 +1,10 @@
 #include "app/SerialInputLoop.h"
 #include "config/Config.h"
 #include "database/StorageWriter.h"
+#include "http/StatusApi.h"
 #include "protocol/Record.h"
+#include "sensor/IioSampler.h"
+#include "utils/Time.h"
 #include "utils/Logger.h"
 
 #include <algorithm>
@@ -221,6 +224,34 @@ int main(int argc, char* argv[])
     const int serialBaudRate =
         options.baudRateOverride > 0 ? options.baudRateOverride : config.serialBaudrate();
 
+    const RecordSink sampleSink = [&](Record record) {
+        return storage.submit({std::move(record), unixMillis()});
+    };
+    std::atomic<SerialState> serialState{serialEnabled ? SerialState::Waiting : SerialState::Disabled};
+    IioSampler iio;
+    IioConfig iioConfig = config.iio();
+    iioConfig.root = resolveRuntimePath(projectRoot, iioConfig.root);
+    std::string startupError;
+    if (!iio.start(std::move(iioConfig), sampleSink, startupError)) {
+        Logger::error("IIO startup failed: " + startupError);
+        storage.stop();
+        Logger::shutdown();
+        return 1;
+    }
+    HttpServer http;
+    if (config.httpEnabled()) {
+        if (!http.start(config.httpPort(), [&](std::string_view path) {
+                return statusResponse(path, storage.summary(), serialState.load(), iio.status(), config.httpStaleAfterMs());
+            }, startupError)) {
+            Logger::error("HTTP startup failed: " + startupError);
+            iio.stop();
+            storage.stop();
+            Logger::shutdown();
+            return 1;
+        }
+        Logger::info("HTTP listening on 127.0.0.1:" + std::to_string(http.port()));
+    }
+
     if (serialEnabled) {
         Logger::info("serial input starting: " + serialDevice + " @ "
                      + std::to_string(serialBaudRate));
@@ -229,12 +260,11 @@ int main(int argc, char* argv[])
         Logger::info("gateway running; press Ctrl+C to stop");
     }
     const int exitCode = runSerialInputLoop(serialEnabled ? serialDevice : std::string{},
-        serialBaudRate, signalFd.get(), storage.failureFd(), !options.exitOnDisconnect, [&](Record record) {
-            const auto unixMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-            return storage.submit({std::move(record), unixMs});
-        });
+        serialBaudRate, signalFd.get(), storage.failureFd(), !options.exitOnDisconnect, serialState,
+        sampleSink);
 
+    http.stop();
+    iio.stop();
     storage.stop();
     const auto summary = storage.summary();
     if (!summary.error.empty()) Logger::error(summary.error);

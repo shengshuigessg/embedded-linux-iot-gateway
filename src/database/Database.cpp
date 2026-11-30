@@ -2,6 +2,7 @@
 #include "protocol/Record.h"
 
 #include <filesystem>
+#include <memory>
 
 #include <sqlite3.h>
 
@@ -115,6 +116,43 @@ bool Database::store(const Record& record, std::int64_t receivedAtMs)
         lastError_.clear();
     }
     return done;
+}
+
+bool Database::loadLatest(std::optional<ReceivedSample>& sample)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (handle_ == nullptr) {
+        lastError_ = "database is not open";
+        return false;
+    }
+
+    sqlite3_stmt* raw = nullptr;
+    const int prepared = sqlite3_prepare_v2(handle_,
+        "SELECT source_id, seq, temperature_c, received_at_ms FROM sensor_samples ORDER BY id DESC LIMIT 1",
+        -1, &raw, nullptr);
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(raw, sqlite3_finalize);
+    if (prepared != SQLITE_OK) {
+        lastError_ = sqlite3_errmsg(handle_);
+        return false;
+    }
+    const int result = sqlite3_step(query.get());
+    if (result == SQLITE_ROW) {
+        const auto* source = sqlite3_column_text(query.get(), 0);
+        if (source == nullptr) {
+            lastError_ = "cannot read source_id from latest sample";
+            return false;
+        }
+        sample = ReceivedSample{{1, reinterpret_cast<const char*>(source),
+                                 sqlite3_column_int64(query.get(), 1), sqlite3_column_double(query.get(), 2)},
+                                sqlite3_column_int64(query.get(), 3)};
+    } else if (result == SQLITE_DONE) {
+        sample.reset();
+    } else {
+        lastError_ = sqlite3_errmsg(handle_);
+        return false;
+    }
+    lastError_.clear();
+    return true;
 }
 
 void Database::close() noexcept

@@ -15,10 +15,7 @@
 
 class StorageWriter {
 public:
-    struct Sample {
-        Record record;
-        std::int64_t receivedAtMs;
-    };
+    using Sample = ReceivedSample;
 
     struct Summary {
         std::size_t accepted = 0;
@@ -27,6 +24,8 @@ public:
         std::size_t failed = 0;
         std::size_t abandoned = 0;
         std::size_t peak = 0;
+        std::size_t depth = 0;
+        std::size_t capacity = 0;
         std::string error;
         std::optional<Sample> latest;
     };

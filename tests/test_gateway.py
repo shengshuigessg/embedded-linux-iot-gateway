@@ -1,12 +1,14 @@
 """Linux integration tests for the gateway process and its PTY input."""
 
 import argparse
+import http.client
 import json
 import os
 import pty
 import re
 import select
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -51,8 +53,12 @@ class Gateway:
 
     def wait_for(self, line, occurrences=1):
         marker = line.encode("utf-8") + b"\n"
+        self.wait_until(lambda: self.output.count(marker) >= occurrences,
+                        f"Missing {line!r} ({occurrences} expected)")
+
+    def wait_until(self, predicate, message):
         deadline = time.monotonic() + 5
-        while self.output.count(marker) < occurrences:
+        while not predicate():
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([self.process.stdout], [], [], remaining)[0]:
                 break
@@ -60,7 +66,7 @@ class Gateway:
             if not chunk:
                 break
             self.output += chunk
-        require(self.output.count(marker) >= occurrences, f"Missing {line!r} ({occurrences} expected)\n{self.log()}")
+        require(predicate(), f"{message}\n{self.log()}")
 
     def log(self):
         return self.output.decode("utf-8", errors="replace")
@@ -247,10 +253,184 @@ def test_reconnect(binary, config):
         require(counts["committed"] == 2, counts)
 
 
+def http_port(gateway):
+    pattern = rb"HTTP listening on 127\.0\.0\.1:(\d+)\n"
+    gateway.wait_until(lambda: re.search(pattern, gateway.output), "Missing HTTP listener")
+    return int(re.search(pattern, gateway.output)[1])
+
+
+def request(port, path, method="GET"):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        connection.request(method, path)
+        response = connection.getresponse()
+        require(response.getheader("Connection") == "close", response.headers)
+        return response.status, json.loads(response.read())
+    finally:
+        connection.close()
+
+
+def eventually(action, predicate):
+    deadline = time.monotonic() + 5
+    while True:
+        result = action()
+        if predicate(result):
+            return result
+        require(time.monotonic() < deadline, result)
+        time.sleep(0.025)
+
+
+def test_http(binary, config):
+    document = json.loads(config.read_text(encoding="utf-8"))
+    document["http"] = {"enabled": True, "host": "127.0.0.1", "port": 0, "stale_after_ms": 1500}
+    config.write_text(json.dumps(document), encoding="utf-8")
+
+    with terminal() as (master, slave):
+        device = os.ttyname(slave)
+        with gateway_process(binary, config, "--serial", device) as gateway:
+            port = http_port(gateway)
+            gateway.wait_for(f"serial opened and configured: {device}")
+            status, health = request(port, "/health")
+            require(status == 503 and health["serial"] == "connected" and health["storage_healthy"], health)
+            require(health["sample_age_ms"] is None and health["queue_depth"] == 0, health)
+            require(request(port, "/samples/latest") == (404, {"error": "no_samples"}), "expected empty database")
+            require(request(port, "/missing")[0] == 404, "expected unknown route")
+            require(request(port, "/health", "POST")[0] == 405, "expected read-only route")
+
+            os.write(master, frame(1))
+            _, latest = eventually(lambda: request(port, "/samples/latest"), lambda value: value[0] == 200)
+            require(latest["seq"] == 1 and latest["temperature_c"] == 25.0 and not latest["stale"], latest)
+            require(request(port, "/health")[0] == 200, "expected healthy after commit")
+
+            with sqlite3.connect(config.parent / "data/gateway.db") as blocker:
+                blocker.execute("BEGIN IMMEDIATE")
+                os.write(master, frame(2))
+                gateway.wait_for(record_line(2))
+                _, snapshot = request(port, "/samples/latest")
+                require(snapshot["seq"] == 1, snapshot)
+            eventually(lambda: request(port, "/samples/latest"), lambda value: value[1].get("seq") == 2)
+
+            for payload, code in ((b"GET /health HTTP/1.1\r\n\r\n", 400),
+                                  (b"GET /health HTTP/1.1\r\nHost: localhost\r\nX: " + b"x" * 8160, 431),
+                                  (b"GET /health HTTP/1.1\r\n", 408)):
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+                    client.sendall(payload)
+                    with client.makefile("rb") as response:
+                        require(response.readline().startswith(f"HTTP/1.1 {code} ".encode()), code)
+
+            _, stale = eventually(lambda: request(port, "/samples/latest"), lambda value: value[1].get("stale"))
+            require(stale["seq"] == 2 and request(port, "/health")[0] == 503, stale)
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as slow_client:
+                slow_client.sendall(b"GET /health HTTP/1.1\r\n")
+                gateway.process.send_signal(signal.SIGTERM)
+                gateway.finish()
+
+    with gateway_process(binary, config, "--disable-serial") as gateway:
+        port = http_port(gateway)
+        status, latest = request(port, "/samples/latest")
+        require(status == 200 and latest["seq"] == 2, latest)
+        status, health = request(port, "/health")
+        require(status == 200 and health["serial"] == "disabled" and health["committed"] == 0, health)
+        gateway.process.send_signal(signal.SIGTERM)
+        gateway.finish()
+
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        document["http"]["port"] = occupied.getsockname()[1]
+        config.write_text(json.dumps(document), encoding="utf-8")
+        with gateway_process(binary, config, "--disable-serial") as gateway:
+            gateway.finish(expected=1)
+            require("HTTP startup failed" in gateway.log(), gateway.log())
+
+
+def test_iio(binary, config):
+    document = json.loads(config.read_text(encoding="utf-8"))
+    document["http"] = {"enabled": True, "host": "127.0.0.1", "port": 0}
+    document["iio"] = {"enabled": True, "root": "mock-iio", "device_name": "mock-temperature",
+                       "source_id": "iio_probe", "interval_ms": 100}
+    config.write_text(json.dumps(document), encoding="utf-8")
+    device = config.parent / "mock-iio/iio:device7"
+    processed = device / "in_temp_input"
+
+    def put(path, text):
+        pending = path.with_suffix(".tmp")
+        pending.write_text(text + "\n", encoding="ascii")
+        pending.replace(path)
+
+    def sensor_health(port, state):
+        return eventually(lambda: request(port, "/health"), lambda value: value[1].get("iio") == state)
+
+    def latest_is(port, source, temperature):
+        return eventually(lambda: request(port, "/samples/latest"),
+                          lambda value: value[0] == 200 and value[1]["source_id"] == source
+                          and value[1]["temperature_c"] == temperature)
+
+    with terminal() as (master, slave):
+        path = os.ttyname(slave)
+        with gateway_process(binary, config, "--serial", path) as gateway:
+            port = http_port(gateway)
+            gateway.wait_for(f"serial opened and configured: {path}")
+            status, health = sensor_health(port, "error")
+            require(status == 503 and health["iio_read_errors"] > 0, health)
+            require(request(port, "/samples/latest")[0] == 404, "missing sensor produced a record")
+
+            device.mkdir(parents=True)
+            put(processed, "21500")
+            put(device / "name", "mock-temperature")
+            latest_is(port, "iio_probe", 21.5)
+            status, health = sensor_health(port, "ready")
+            require(status == 200 and health["iio_sample_age_ms"] is not None, health)
+
+            put(processed, "not-a-number")
+            status, health = sensor_health(port, "error")
+            require(status == 503, health)
+            _, last_good = request(port, "/samples/latest")
+            require(last_good["source_id"] == "iio_probe" and last_good["temperature_c"] == 21.5, last_good)
+            os.write(master, frame(70))
+            latest_is(port, "probe", 25)
+            require(request(port, "/health")[0] == 503, "serial data must not hide an IIO failure")
+
+            put(device / "in_temp_raw", "1000")
+            put(device / "in_temp_scale", "20")
+            put(device / "in_temp_offset", "250")
+            processed.unlink()
+            latest_is(port, "iio_probe", 25.0)
+            require(sensor_health(port, "ready")[0] == 200, "raw sensor did not recover")
+            latest_count = request(port, "/health")[1]["iio_read_errors"]
+
+            put(device / "in_temp_raw", "100000")
+            status, health = sensor_health(port, "error")
+            require(status == 503 and health["iio_read_errors"] > latest_count, health)
+            put(device / "in_temp_raw", "1000")
+            require(sensor_health(port, "ready")[0] == 200, "out-of-range recovery failed")
+
+            duplicate = device.with_name("iio:device8")
+            duplicate.mkdir()
+            put(duplicate / "name", "mock-temperature")
+            require(sensor_health(port, "error")[0] == 503, "ambiguous sensor must be rejected")
+            gateway.process.send_signal(signal.SIGTERM)
+            gateway.finish()
+
+    with sqlite3.connect(config.parent / "data/gateway.db") as database:
+        values = database.execute("SELECT DISTINCT temperature_c FROM sensor_samples WHERE source_id = ?",
+                                  ("iio_probe",)).fetchall()
+        require({row[0] for row in values} == {21.5, 25.0}, values)
+
+    (duplicate / "name").unlink()
+    document["iio"]["interval_ms"] = 60000
+    config.write_text(json.dumps(document), encoding="utf-8")
+    with gateway_process(binary, config, "--disable-serial") as gateway:
+        port = http_port(gateway)
+        require(sensor_health(port, "ready")[0] == 200, "IIO alone should report healthy")
+        gateway.process.send_signal(signal.SIGTERM)
+        gateway.finish()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     tests = {"cli": test_cli, "pty": test_pty, "shutdown": test_shutdown,
-             "storage": test_storage, "reconnect": test_reconnect}
+             "storage": test_storage, "reconnect": test_reconnect, "http": test_http, "iio": test_iio}
     parser.add_argument("scenario", choices=tests)
     parser.add_argument("binary", type=Path)
     parser.add_argument("config", type=Path)

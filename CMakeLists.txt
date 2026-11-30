@@ -44,8 +44,11 @@ add_executable(iot_gateway
     src/config/Config.cpp
     src/database/Database.cpp
     src/database/StorageWriter.cpp
+    src/http/HttpServer.cpp
+    src/http/StatusApi.cpp
     src/protocol/LineFramer.cpp
     src/protocol/RecordParser.cpp
+    src/sensor/IioSampler.cpp
     src/serial/SerialPort.cpp
     src/utils/Logger.cpp
 )
@@ -87,7 +90,7 @@ if(BUILD_TESTING)
     target_link_libraries(test_protocol PRIVATE gateway_build_options nlohmann_json::nlohmann_json)
 
     add_test(NAME protocol_tests COMMAND test_protocol)
-    foreach(scenario cli pty shutdown storage reconnect)
+    foreach(scenario cli pty shutdown storage reconnect http iio)
         add_test(NAME gateway_${scenario}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gateway.py"
                     "${scenario}" "$<TARGET_FILE:iot_gateway>"

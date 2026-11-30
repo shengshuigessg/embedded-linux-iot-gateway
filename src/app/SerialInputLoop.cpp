@@ -17,7 +17,8 @@
 #include "utils/Logger.h"
 
 int runSerialInputLoop(const std::string& devicePath, int baudRate, int signalFd,
-                       int storageFailureFd, bool reconnect, const RecordSink& sink)
+                       int storageFailureFd, bool reconnect, std::atomic<SerialState>& state,
+                       const RecordSink& sink)
 {
     using Clock = std::chrono::steady_clock;
     using namespace std::chrono_literals;
@@ -54,6 +55,7 @@ int runSerialInputLoop(const std::string& devicePath, int baudRate, int signalFd
     };
 
     const auto scheduleRetry = [&](const std::string& reason) {
+        state.store(SerialState::Waiting);
         port.close();
         framer = LineFramer{};
         nextAttempt = Clock::now() + retryDelay;
@@ -101,6 +103,7 @@ int runSerialInputLoop(const std::string& devicePath, int baudRate, int signalFd
 
         if (ready == 0 && serialEnabled && !port.isOpen()) {
             if (port.open(devicePath, error) && port.configureRaw(baudRate, error)) {
+                state.store(SerialState::Connected);
                 Logger::info("serial opened and configured: " + devicePath);
                 retryDelay = kFirstRetry;
             } else if (reconnect) {
@@ -127,6 +130,7 @@ int runSerialInputLoop(const std::string& devicePath, int baudRate, int signalFd
                 if (sinkFailed) return 1;
             }
             if (!reconnect) {
+                state.store(SerialState::Waiting);
                 Logger::warn("serial input disconnected");
                 return 0;
             }

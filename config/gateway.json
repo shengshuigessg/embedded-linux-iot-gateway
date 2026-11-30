@@ -6,6 +6,13 @@
     "sensor": {
         "interval": 2
     },
+    "iio": {
+        "enabled": false,
+        "root": "/sys/bus/iio/devices",
+        "device_name": "bme280",
+        "source_id": "iio_temp",
+        "interval_ms": 2000
+    },
     "database": {
         "path": "data/gateway.db"
     },
@@ -17,8 +24,10 @@
         "level": "INFO"
     },
     "http": {
-        "host": "0.0.0.0",
-        "port": 8080
+        "enabled": false,
+        "host": "127.0.0.1",
+        "port": 8080,
+        "stale_after_ms": 10000
     },
     "tcp": {
         "server": "127.0.0.1",
