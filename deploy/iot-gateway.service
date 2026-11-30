@@ -1,0 +1,24 @@
+[Unit]
+Description=Embedded Linux IoT Gateway
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/iot_gateway --config /etc/embedded-linux-iot-gateway/gateway.json
+DynamicUser=yes
+StateDirectory=embedded-linux-iot-gateway
+StateDirectoryMode=0750
+LogsDirectory=embedded-linux-iot-gateway
+LogsDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

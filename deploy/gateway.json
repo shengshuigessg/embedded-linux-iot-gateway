@@ -1,0 +1,17 @@
+{
+    "gateway": {"name": "linux-gateway", "device_id": "gateway_001"},
+    "sensor": {"interval": 2},
+    "iio": {
+        "enabled": false,
+        "root": "/sys/bus/iio/devices",
+        "device_name": "",
+        "source_id": "iio_temp",
+        "interval_ms": 2000
+    },
+    "database": {"path": "/var/lib/embedded-linux-iot-gateway/gateway.db"},
+    "storage": {"queue_capacity": 256},
+    "logging": {"path": "/var/log/embedded-linux-iot-gateway/gateway.log", "level": "INFO"},
+    "http": {"enabled": true, "host": "127.0.0.1", "port": 8080, "stale_after_ms": 10000},
+    "tcp": {"server": "127.0.0.1", "port": 9000},
+    "serial": {"enabled": false, "device": "/dev/ttyUSB0", "baudrate": 115200}
+}

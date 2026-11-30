@@ -28,6 +28,7 @@ Python 仅用于集成测试，使用标准库。只构建应用和发送工具�
 | `gateway_reconnect` | 重连、连接间半帧隔离、fd 数量和退避期间退出 |
 | `gateway_http` | 本地 HTTP、最新提交边界、空库、过期、重启、请求边界和退出 |
 | `gateway_iio` | 模拟 sysfs 的温度换算、错误、恢复、并行串口和退出 |
+| `gateway_deployment` | 安装布局、保留配置、安装后采样查询与重启恢复 |
 
 单独运行串口和退出测试：
 
@@ -84,6 +85,7 @@ ctest --test-dir build-sanitized --output-on-failure
 - [阶段二线程所有权、数据表与故障验收](docs/reliable-storage.md)
 - [只读 HTTP 接口说明](docs/http-api.md)
 - [IIO 温度采集与板端验证](docs/iio-temperature.md)
+- [原生构建、部署包和 systemd 验收](docs/board-deployment.md)
 - [温度记录协议 v1](docs/protocol.md)
 - [串口输入链路与 PTY 验证边界](docs/serial-input.md)
 

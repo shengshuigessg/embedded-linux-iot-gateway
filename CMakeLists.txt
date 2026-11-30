@@ -62,6 +62,18 @@ target_link_libraries(iot_gateway PRIVATE
     nlohmann_json::nlohmann_json
 )
 
+set(GATEWAY_DEPLOY_DIR share/embedded-linux-iot-gateway/deploy)
+install(TARGETS iot_gateway RUNTIME DESTINATION bin)
+install(FILES deploy/gateway.json deploy/iot-gateway.service DESTINATION ${GATEWAY_DEPLOY_DIR})
+install(PROGRAMS deploy/install-systemd.sh DESTINATION ${GATEWAY_DEPLOY_DIR})
+install(FILES docs/board-deployment.md docs/http-api.md docs/iio-temperature.md
+        DESTINATION share/embedded-linux-iot-gateway/docs)
+
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_CHECKSUM SHA256)
+set(CPACK_PACKAGE_FILE_NAME "linux-iot-gateway-${PROJECT_VERSION}-linux-${CMAKE_SYSTEM_PROCESSOR}")
+include(CPack)
+
 add_executable(pty_sender tools/pty_sender.cpp)
 target_include_directories(pty_sender PRIVATE include)
 target_link_libraries(pty_sender PRIVATE gateway_build_options Threads::Threads)
@@ -97,4 +109,8 @@ if(BUILD_TESTING)
                     "${CMAKE_CURRENT_SOURCE_DIR}/config/gateway.json")
         set_tests_properties(gateway_${scenario} PROPERTIES TIMEOUT 25)
     endforeach()
+    add_test(NAME gateway_deployment
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_deployment.py"
+                "${CMAKE_COMMAND}" "${CMAKE_CURRENT_BINARY_DIR}" "$<CONFIG>")
+    set_tests_properties(gateway_deployment PROPERTIES TIMEOUT 35)
 endif()
