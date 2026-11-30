@@ -113,4 +113,11 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_deployment.py"
                 "${CMAKE_COMMAND}" "${CMAKE_CURRENT_BINARY_DIR}" "$<CONFIG>")
     set_tests_properties(gateway_deployment PROPERTIES TIMEOUT 35)
+    foreach(scenario fragmented capacity streaming_shutdown crash_restart)
+        add_test(NAME fault_${scenario}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fault_matrix.py"
+                    "${scenario}" "$<TARGET_FILE:iot_gateway>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/config/gateway.json")
+        set_tests_properties(fault_${scenario} PROPERTIES TIMEOUT 25 LABELS fault)
+    endforeach()
 endif()
