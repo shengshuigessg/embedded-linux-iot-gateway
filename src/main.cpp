@@ -1,30 +1,50 @@
+#include "app/SerialInputLoop.h"
 #include "config/Config.h"
 #include "database/Database.h"
 #include "utils/Logger.h"
 
 #include <algorithm>
-#include <chrono>
-#include <csignal>
+#include <cerrno>
+#include <charconv>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <signal.h>
 #include <string>
-#include <thread>
+#include <string_view>
+#include <sys/signalfd.h>
+
+#include "utils/UniqueFd.h"
 
 namespace {
-
-volatile std::sig_atomic_t gShutdownRequested = 0;
 
 struct CommandLineOptions {
     std::string configPath {"config/gateway.json"};
     bool configPathWasExplicit {false};
     bool disableSerial {false};
     bool showHelp {false};
+    std::string serialDeviceOverride;   // --serial <path>：演示时指向 PTY 从端
+    int baudRateOverride {0};           // --baud <n>：0 表示用配置文件的值
 };
 
-void handleSignal(int signal) noexcept
+UniqueFd openShutdownSignal()
 {
-    gShutdownRequested = signal;
+    sigset_t mask;
+    ::sigemptyset(&mask);
+    ::sigaddset(&mask, SIGINT);
+    ::sigaddset(&mask, SIGTERM);
+
+    // Configure the signal mask before starting any future worker threads.
+    if (::sigprocmask(SIG_BLOCK, &mask, nullptr) == -1) {
+        std::cerr << "sigprocmask: " << std::strerror(errno) << '\n';
+        return {};
+    }
+    UniqueFd signalFd(::signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC));
+    if (!signalFd.valid()) {
+        std::cerr << "signalfd: " << std::strerror(errno) << '\n';
+    }
+    return signalFd;
 }
 
 void printUsage(const char* programName)
@@ -34,6 +54,8 @@ void printUsage(const char* programName)
         << programName << " [options]\n\n"
         << "Options:\n\n"
         << "  --config <path>    Configuration file path\n"
+        << "  --serial <path>    Serial device override (e.g. /dev/pts/5)\n"
+        << "  --baud <rate>      Baud rate override (default: from config)\n"
         << "  --disable-serial   Disable serial support\n"
         << "  --help             Show this help message\n";
 }
@@ -46,6 +68,26 @@ bool parseCommandLine(int argc, char* argv[], CommandLineOptions& options, std::
             options.showHelp = true;
         } else if (argument == "--disable-serial") {
             options.disableSerial = true;
+        } else if (argument == "--serial") {
+            if (index + 1 >= argc) {
+                error = "--serial requires a device path";
+                return false;
+            }
+            options.serialDeviceOverride = argv[++index];
+        } else if (argument == "--baud") {
+            if (index + 1 >= argc) {
+                error = "--baud requires a number";
+                return false;
+            }
+            const std::string_view value(argv[++index]);
+            const auto end = value.data() + value.size();
+            int parsed = 0;
+            const auto result = std::from_chars(value.data(), end, parsed);
+            if (result.ec != std::errc{} || result.ptr != end || parsed <= 0 || parsed > 1000000) {
+                error = "invalid baud rate: " + std::string(value);
+                return false;
+            }
+            options.baudRateOverride = parsed;
         } else if (argument == "--config") {
             if (index + 1 >= argc) {
                 error = "--config requires a path";
@@ -126,6 +168,11 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    const UniqueFd signalFd = openShutdownSignal();
+    if (!signalFd.valid()) {
+        return 1;
+    }
+
     const std::filesystem::path configPath = locateConfig(options);
     Config config;
     if (!config.load(configPath.string())) {
@@ -152,26 +199,27 @@ int main(int argc, char* argv[])
     }
     Logger::info("database opened: " + databasePath);
 
-    if (options.disableSerial || !config.serialEnabled()) {
+    // 串口是否启用：显式 --serial 视为请求启用；--disable-serial 优先级最高。
+    const bool serialEnabled =
+        !options.disableSerial && (config.serialEnabled() || !options.serialDeviceOverride.empty());
+    const std::string serialDevice =
+        options.serialDeviceOverride.empty() ? config.serialDevice() : options.serialDeviceOverride;
+    const int serialBaudRate =
+        options.baudRateOverride > 0 ? options.baudRateOverride : config.serialBaudrate();
+
+    if (serialEnabled) {
+        Logger::info("serial input starting: " + serialDevice + " @ "
+                     + std::to_string(serialBaudRate));
+    } else {
         Logger::info("serial support disabled");
+        Logger::info("gateway running; press Ctrl+C to stop");
     }
+    const int exitCode = runSerialInputLoop(serialEnabled ? serialDevice : std::string{},
+                                           serialBaudRate, signalFd.get());
 
-    std::signal(SIGINT, handleSignal);
-    std::signal(SIGTERM, handleSignal);
-#ifdef _WIN32
-    std::signal(SIGBREAK, handleSignal);
-#endif
-    Logger::info("gateway running; press Ctrl+C to stop");
-
-    constexpr auto kShutdownPollInterval = std::chrono::milliseconds(200);
-    while (gShutdownRequested == 0) {
-        std::this_thread::sleep_for(kShutdownPollInterval);
-    }
-
-    Logger::info("shutdown signal received");
     database.close();
     Logger::info("database closed");
     Logger::info("gateway stopped");
     Logger::shutdown();
-    return 0;
+    return exitCode;
 }

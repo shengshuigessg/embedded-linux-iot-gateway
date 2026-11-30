@@ -1,22 +1,10 @@
 #include "protocol/RecordParser.h"
 
+#include <cmath>
 #include <limits>
 #include <string>
 
 #include <nlohmann/json.hpp>
-
-// 实现说明（为什么这么写）：
-//
-// 1. 用 nlohmann 的"不抛异常"解析重载（parse 的第三参数为 false）：
-//    坏帧是预期内的正常流量（验收第 4 条：错误数据不能中止后续处理），
-//    不该让异常机制来承担"正常的错误分支"。
-//
-// 2. 后面所有取值路径也都设计成"不会抛"：
-//      - v 只用数值比较（!= 1）和 dump()（拼错误信息用），不会抛；
-//      - seq 先用数学比较挡掉超出 64 位有符号范围的极端值，再 get<long long>()；
-//      - temperature 的 get<double>() 对任意 JSON 数字都是安全的。
-//    因此 parse() 对外承诺：无论输入多恶意，都只会返回 true/false，
-//    不会把任何异常抛给调用方（"绝不 crash"比"快速失败"更重要——这是一个网关的输入路径）。
 
 namespace {
 
@@ -96,17 +84,22 @@ bool RecordParser::parse(const std::string& line, Record& record, std::string& e
         error = "field seq must be an integer";
         return false;
     }
-    if (seqValue < 0) {
-        error = "seq must be >= 0";
-        return false;
+    long long seq = 0;
+    if (seqValue.is_number_unsigned()) {
+        using Unsigned = nlohmann::json::number_unsigned_t;
+        const auto value = seqValue.get<Unsigned>();
+        if (value > static_cast<Unsigned>(std::numeric_limits<long long>::max())) {
+            error = "seq is out of supported range";
+            return false;
+        }
+        seq = static_cast<long long>(value);
+    } else {
+        seq = seqValue.get<long long>();
+        if (seq < 0) {
+            error = "seq must be >= 0";
+            return false;
+        }
     }
-    // 防御性上限：JSON 的无符号整数可以到 2^64-1，超过 long long 时 get<>() 会抛异常；
-    // 先用数学比较挡掉，保证这个函数里没有任何会抛异常的取值。
-    if (seqValue > std::numeric_limits<long long>::max()) {
-        error = "seq is out of supported range";
-        return false;
-    }
-    const long long seq = seqValue.get<long long>();
 
     // ---- temperature_c：必填、数字（整数/浮点都接受）、[-40.0, 125.0] ----
     if (!document.contains("temperature_c")) {
@@ -119,7 +112,7 @@ bool RecordParser::parse(const std::string& line, Record& record, std::string& e
         return false;
     }
     const double temperature = temperatureValue.get<double>();
-    if (temperature < -40.0 || temperature > 125.0) {
+    if (!std::isfinite(temperature) || temperature < -40.0 || temperature > 125.0) {
         error = "temperature_c out of range [-40.0, 125.0]";
         return false;
     }
@@ -130,5 +123,6 @@ bool RecordParser::parse(const std::string& line, Record& record, std::string& e
     record.sourceId = sourceId;
     record.seq = seq;
     record.temperatureC = temperature;
+    error.clear();
     return true;
 }

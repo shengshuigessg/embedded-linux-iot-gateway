@@ -264,6 +264,11 @@ int main() {
     // P9 极端数值：拒绝且不崩溃（大量值/超大值）
     reject("{\"v\":1,\"source_id\":\"a\",\"seq\":18446744073709551615,\"temperature_c\":25.0}",
            "seq=2^64-1");
+    reject("{\"v\":1,\"source_id\":\"a\",\"seq\":9223372036854775808,\"temperature_c\":25.0}",
+           "seq=2^63");
+    accept("{\"v\":1,\"source_id\":\"a\",\"seq\":9223372036854775807,\"temperature_c\":25.0}",
+           "seq=2^63-1");
+    check(record.seq == 9223372036854775807LL, "P9: max seq decoded without truncation");
     reject("{\"v\":999999999999,\"source_id\":\"a\",\"seq\":1,\"temperature_c\":25.0}",
            "huge v");
 

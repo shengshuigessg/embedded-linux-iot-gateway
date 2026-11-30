@@ -1,11 +1,28 @@
 #include "config/Config.h"
 
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #include <nlohmann/json.hpp>
 
 namespace {
+
+int requireInteger(const nlohmann::json& value, const char* field)
+{
+    if (value.is_number_unsigned()) {
+        const auto number = value.get<nlohmann::json::number_unsigned_t>();
+        if (number <= static_cast<nlohmann::json::number_unsigned_t>(std::numeric_limits<int>::max())) {
+            return static_cast<int>(number);
+        }
+    } else if (value.is_number_integer()) {
+        const auto number = value.get<nlohmann::json::number_integer_t>();
+        if (number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max()) {
+            return static_cast<int>(number);
+        }
+    }
+    throw std::runtime_error(std::string(field) + " must be an integer within the supported range");
+}
 
 void requirePort(int port, const char* field)
 {
@@ -45,12 +62,12 @@ bool Config::load(const std::string& path)
 
         const std::string gatewayName = gateway.at("name").get<std::string>();
         const std::string gatewayDeviceId = gateway.at("device_id").get<std::string>();
-        const int sensorInterval = sensor.at("interval").get<int>();
+        const int sensorInterval = requireInteger(sensor.at("interval"), "sensor.interval");
         const std::string databasePath = database.at("path").get<std::string>();
         const std::string httpHost = http.at("host").get<std::string>();
-        const int httpPort = http.at("port").get<int>();
+        const int httpPort = requireInteger(http.at("port"), "http.port");
         const std::string tcpServer = tcp.at("server").get<std::string>();
-        const int tcpPort = tcp.at("port").get<int>();
+        const int tcpPort = requireInteger(tcp.at("port"), "tcp.port");
 
         requirePositive(sensorInterval, "sensor.interval");
         requirePort(httpPort, "http.port");
@@ -61,8 +78,9 @@ bool Config::load(const std::string& path)
             throw std::runtime_error("required string configuration values must not be empty");
         }
 
-        std::string logPath = logPath_;
-        std::string logLevel = logLevel_;
+        const Config defaults;
+        std::string logPath = defaults.logPath_;
+        std::string logLevel = defaults.logLevel_;
         if (document.contains("logging")) {
             const auto& logging = document.at("logging");
             logPath = logging.value("path", logPath);
@@ -72,14 +90,16 @@ bool Config::load(const std::string& path)
             }
         }
 
-        bool serialEnabled = serialEnabled_;
-        std::string serialDevice = serialDevice_;
-        int serialBaudrate = serialBaudrate_;
+        bool serialEnabled = defaults.serialEnabled_;
+        std::string serialDevice = defaults.serialDevice_;
+        int serialBaudrate = defaults.serialBaudrate_;
         if (document.contains("serial")) {
             const auto& serial = document.at("serial");
             serialEnabled = serial.value("enabled", serialEnabled);
             serialDevice = serial.value("device", serialDevice);
-            serialBaudrate = serial.value("baudrate", serialBaudrate);
+            if (serial.contains("baudrate")) {
+                serialBaudrate = requireInteger(serial.at("baudrate"), "serial.baudrate");
+            }
             requirePositive(serialBaudrate, "serial.baudrate");
             if (serialDevice.empty()) {
                 throw std::runtime_error("serial.device must not be empty");
